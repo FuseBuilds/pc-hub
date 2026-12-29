@@ -5,6 +5,7 @@ import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.UserInfo
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -14,8 +15,12 @@ import java.net.NetworkInterface
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.Base64
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Everything the app says to a PC over the home network. */
 object Network {
@@ -71,13 +76,17 @@ object Network {
                 val channel = session.openChannel("exec") as ChannelExec
                 channel.setCommand("shutdown")
                 val output = channel.inputStream
+                val errors = ByteArrayOutputStream()
+                channel.setErrStream(errors)
                 channel.connect(6000)
                 val text = try {
                     output.readBytes().decodeToString()
                 } catch (_: IOException) {
                     "" // The PC may drop the line as it goes down.
                 }
-                if (channel.exitStatus > 0) throw IOException("The PC answered with error ${channel.exitStatus}")
+                // The exit code arrives just after the text, unless the PC is already going down.
+                withTimeoutOrNull(3.seconds) { while (!channel.isClosed) delay(50.milliseconds) }
+                if (channel.exitStatus > 0) throw IOException("The PC refused with error ${channel.exitStatus}: ${errors.toString().trim()}")
                 text
             } finally {
                 session.disconnect()

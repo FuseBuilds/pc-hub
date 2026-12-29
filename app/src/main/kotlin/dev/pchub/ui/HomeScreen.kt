@@ -158,7 +158,7 @@ private fun Header(title: String, status: String, onAdd: () -> Unit) {
     }
 }
 
-/** [power] is null when there are no PCs yet. */
+/** [power] is null when there are no PCs yet. While a PC is busy this only shows progress and can't be pressed. */
 @Composable
 private fun BigButton(power: Power?, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
@@ -191,7 +191,7 @@ private fun BigButton(power: Power?, onClick: () -> Unit) {
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .clip(CircleShape)
                 .background(fill)
-                .clickable(touch, ripple(), role = Role.Button) {
+                .clickable(touch, ripple(), enabled = power == null || power == Power.On || power == Power.Off, role = Role.Button) {
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     onClick()
                 },
@@ -205,7 +205,7 @@ private fun BigButton(power: Power?, onClick: () -> Unit) {
                     Power.Checking -> "Checking"
                     Power.On -> "Connect"
                     Power.Waking -> "Waking"
-                    Power.Stopping -> "Stopping"
+                    Power.Stopping -> "Shutting down"
                     Power.Off -> "Wake"
                 },
                 color = ink,

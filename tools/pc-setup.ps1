@@ -23,12 +23,16 @@ try {
     $account = 'pchub'; $rule = 'PCHub-SSH'; $block = 'PCHub-SSH-Block'; $mark = '# Written by PC Hub'
     $ssh = "$env:ProgramData\ssh"; $config = "$ssh\sshd_config"; $keys = "$ssh\pchub_authorized_keys"
     $capability = 'OpenSSH.Server~~~~0.0.1.0'
+    Add-Type -TypeDefinition (Get-Content (Join-Path $PSScriptRoot 'rights.cs') -Raw)
     if ((Test-Path $config) -and (Get-Content $config -TotalCount 1) -ne $mark) { throw 'This PC already has its own SSH server settings. Nothing was changed.' }
 
     if ($Remove) {
         Stop-Service sshd -Force -ErrorAction SilentlyContinue
         Remove-NetFirewallRule -Name $rule, $block -ErrorAction SilentlyContinue
-        if (Get-LocalUser $account -ErrorAction SilentlyContinue) { Remove-LocalUser $account }
+        if ($user = Get-LocalUser $account -ErrorAction SilentlyContinue) {
+            [PcHubRights]::Set($user.SID.Value, 'SeRemoteShutdownPrivilege', $false)
+            Remove-LocalUser $account
+        }
         Remove-Item -LiteralPath $keys, $config -Force -ErrorAction SilentlyContinue
         if (Test-Path "$env:ProgramFiles\OpenSSH\sshd.exe") { winget uninstall --id Microsoft.OpenSSH.Preview -e --silent --disable-interactivity }
         else { Remove-WindowsCapability -Online -Name $capability | Out-Null }
@@ -52,6 +56,8 @@ try {
         New-LocalUser $account -Password $password -PasswordNeverExpires -UserMayNotChangePassword -Description 'PC Hub phone app' | Out-Null
         Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account -ErrorAction SilentlyContinue # Users
     }
+    # Windows counts an SSH sign-in as a remote one, and refuses to shut down for it without this right.
+    [PcHubRights]::Set((Get-LocalUser $account).SID.Value, 'SeRemoteShutdownPrivilege', $true)
 
     '2. Writing the settings.'
     if (-not (Test-Path $ssh)) {
