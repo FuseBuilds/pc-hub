@@ -24,11 +24,15 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import dev.pchub.ui.HomeScreen
 import dev.pchub.ui.LinkQuestion
+import dev.pchub.ui.LockScreen
 import dev.pchub.ui.PcHubTheme
 import java.io.File
 
 class MainActivity : ComponentActivity() {
     private val model: HomeModel by viewModels()
+    private val lock = Lock(this)
+
+    private var comingBack = false
 
     /** The PC whose shortcut is being picked in Windows App. */
     private var linking: String? = null
@@ -54,10 +58,17 @@ class MainActivity : ComponentActivity() {
         linking = savedInstanceState?.getString("linking")
         // The public half is not a secret. It is copied from here into phone.pub for the PC setup script.
         getExternalFilesDir(null)?.let { File(it, "phone.pub").writeText(PhoneKey.publicLine() + "\n") }
+        // Keeps the list of PCs out of the recent apps screen.
+        setRecentsScreenshotEnabled(false)
         val dark = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = dark, navigationBarStyle = dark)
         setContent {
             PcHubTheme {
+                if (!lock.isOpen) {
+                    LockScreen(onUnlock = lock::ask)
+                    return@PcHubTheme
+                }
+                LaunchedEffect(Unit) { askForNetworkOnce() }
                 val toOpen = model.toOpen
                 LaunchedEffect(toOpen) { if (toOpen != null) open(toOpen) }
                 HomeScreen(
@@ -91,12 +102,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) askForNetwork.launch(LOCAL_NETWORK)
+        comingBack = true
         model.clearNotes()
         model.startWatching()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Only after a real return, so cancelling the fingerprint prompt does not bring it straight back.
+        if (comingBack) lock.returned()
+        comingBack = false
+    }
+
+    private fun askForNetworkOnce() {
+        if (checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) askForNetwork.launch(LOCAL_NETWORK)
+    }
+
     override fun onStop() {
+        lock.left()
         model.stopWatching()
         super.onStop()
     }
@@ -108,6 +131,7 @@ class MainActivity : ComponentActivity() {
 
     private fun scan() {
         val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
+        lock.steppingOut()
         GmsBarcodeScanning.getClient(this, options).startScan()
             .addOnSuccessListener { code ->
                 val pc = code.rawValue?.let(SavedPc::fromQr)
@@ -129,6 +153,7 @@ class MainActivity : ComponentActivity() {
         linking = id
         try {
             say("Choose ${model.find(id)?.name} in Windows App")
+            lock.steppingOut()
             pickShortcut.launch(Intent(Intent.ACTION_CREATE_SHORTCUT).setClassName(WINDOWS_APP, "com.microsoft.windowsapp.ui.ShortcutLauncherActivity"))
         } catch (e: ActivityNotFoundException) {
             Log.w("PcHub", "No shortcut picker", e)

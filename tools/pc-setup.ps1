@@ -2,28 +2,21 @@
 # It turns on Windows' SSH server so that the phone's key can run one fixed command, shut down, and nothing else.
 # It also turns off Fast Startup and turns on the network adapter's wake settings.
 # For home desktop PCs only. It refuses to run on laptops and on PCs managed by an organisation.
-#   .\pc-setup.ps1                 set up, using phone.pub from the same folder
-#   .\pc-setup.ps1 -Remove         undo the SSH server, account and firewall rule
-#   .\pc-setup.ps1 -Command "C:\Windows\System32\whoami.exe /user /priv"    a harmless stand-in, for testing
-param(
-    [string]$PublicKeyFile = (Join-Path $PSScriptRoot 'phone.pub'),
-    [string]$Command = 'C:\Windows\System32\shutdown.exe /s /f /t 0',
-    [switch]$Remove
-)
+# Don't copy this file to a PC. Run tools\build-setup.ps1, which packs it and everything it needs into one file.
+#   "PC Hub setup.cmd"             set up
+#   "PC Hub setup.cmd" remove      undo the SSH server, account and firewall rule
+param([switch]$Remove)
+$Command = 'C:\Windows\System32\shutdown.exe /s /f /t 0'
 $ErrorActionPreference = 'Stop'
+# <packed files go here>
 $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    $again = "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" -PublicKeyFile `"$PublicKeyFile`" -Command `"$Command`""
-    if ($Remove) { $again += ' -Remove' }
-    Start-Process powershell -Verb RunAs -ArgumentList $again
-    return
-}
-Start-Transcript -Path (Join-Path $PSScriptRoot 'pc-setup.log') -Force | Out-Null
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this as administrator.' }
+Start-Transcript -Path "$env:ProgramData\pc-hub-setup.log" -Force | Out-Null
 try {
     $account = 'pchub'; $rule = 'PCHub-SSH'; $block = 'PCHub-SSH-Block'; $mark = '# Written by PC Hub'
     $ssh = "$env:ProgramData\ssh"; $config = "$ssh\sshd_config"; $keys = "$ssh\pchub_authorized_keys"
     $capability = 'OpenSSH.Server~~~~0.0.1.0'
-    Add-Type -TypeDefinition (Get-Content (Join-Path $PSScriptRoot 'rights.cs') -Raw)
+    Add-Type -TypeDefinition $packed['rights.cs']
     if ((Test-Path $config) -and (Get-Content $config -TotalCount 1) -ne $mark) { throw 'This PC already has its own SSH server settings. Nothing was changed.' }
 
     if ($Remove) {
@@ -42,7 +35,7 @@ try {
 
     if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain -or ((dsregcmd /status) -match 'AzureAdJoined\s*:\s*YES')) { throw 'An organisation manages this PC. PC Hub is for home PCs only, so nothing was changed.' }
     if (Get-CimInstance Win32_Battery) { throw 'This looks like a laptop. PC Hub is for home desktop PCs only, so nothing was changed.' }
-    $publicKey = (Get-Content $PublicKeyFile -Raw).Trim()
+    $publicKey = $packed['phone.pub'].Trim()
     if ($publicKey -notmatch '^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+( [\w@.-]+)?$') { throw 'That is not a phone key.' }
 
     # The server may start as soon as it is installed, so block the port and write the settings first.
@@ -156,7 +149,7 @@ ForceCommand $Command
     $hostKey = [Convert]::FromBase64String((Get-Content "$ssh\ssh_host_ecdsa_key.pub" -Raw).Split(' ')[1])
     $print = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($hostKey)).TrimEnd('=')
     $text = 'PCHUB1', $env:COMPUTERNAME, $address, $adapter.MacAddress.Replace('-', ''), $print -join '|'
-    Add-Type -TypeDefinition (Get-Content (Join-Path $PSScriptRoot 'qr.cs') -Raw)
+    Add-Type -TypeDefinition $packed['qr.cs']
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $cells = [PcHubQr]::Make($text); $cell = 12; $edge = 4 * $cell; $side = 41 * $cell + 2 * $edge
     $picture = New-Object Drawing.Bitmap $side, $side
