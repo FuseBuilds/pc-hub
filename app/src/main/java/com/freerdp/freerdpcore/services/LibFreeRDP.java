@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The Remote Desktop engine, FreeRDP. Its libraries are in jniLibs, built by .github/workflows/freerdp-trial.yml.
+ * The Remote Desktop engine, FreeRDP. Its libraries are in jniLibs, built by .github/workflows/freerdp.yml.
  *
  * <p>They look for this exact package, class and set of methods, so none of them can be renamed. This replaces the class of
  * the same name in FreeRDP's own app and leaves out what PC Hub does not use. Everything named "On..." is called by the
