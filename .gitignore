@@ -1,0 +1,22 @@
+# The phone's key and other local files, never pushed
+local/
+
+# Keys and signing files
+*.jks
+*.keystore
+*.pem
+*.key
+id_*
+keystore.properties
+
+# Android and Gradle
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.aab
+captures/
+.idea/
+*.iml
+
