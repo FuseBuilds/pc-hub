@@ -14,7 +14,7 @@
 | [JSch](https://github.com/mwiede/jsch) | 2.28.10 | SSH, for shutting down | [BSD-style](jsch.txt), with [JZlib](jsch-jzlib.txt) and [jBCrypt](jsch-jbcrypt.txt) |
 | [Outfit](https://github.com/Outfitio/Outfit-Fonts) | | The font | [OFL 1.1](outfit-OFL.txt) |
 
-The engine's files in `app/src/main/jniLibs` were built from FreeRDP's official source by [this workflow](../.github/workflows/freerdp.yml). `LibFreeRDP.java` is our own, but keeps FreeRDP's class and method names because the engine looks for them.
+The engine's files in `app/src/main/jniLibs` were built from FreeRDP's official source by [this workflow](../.github/workflows/freerdp-trial.yml). `LibFreeRDP.java` is our own, but keeps FreeRDP's class and method names because the engine looks for them.
 
 This software is based in part on the work of the Independent JPEG Group.
 

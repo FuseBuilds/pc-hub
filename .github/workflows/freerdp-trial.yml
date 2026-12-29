@@ -1,6 +1,6 @@
-# Builds the Remote Desktop engine from FreeRDP's official source. H.264 video is left out, because it is covered by patents.
+# Builds FreeRDP's own Android app from its official source, to try it on a phone.
 # Run by hand only. It uses nothing from this repository. GitHub does it because the build does not work on Windows.
-name: Build the FreeRDP engine
+name: FreeRDP trial
 on: workflow_dispatch
 permissions: {}
 jobs:
@@ -28,11 +28,11 @@ jobs:
           ndk=$(ls "$ANDROID_HOME/ndk" | grep '^29\.' | sort -V | tail -1)
           [ -n "$ndk" ] || ndk=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)
           cmake=$(ls "$ANDROID_HOME/cmake" | sort -V | tail -1)
-          keytool -genkeypair -keystore "$PWD/engine.jks" -storetype JKS -storepass android -keypass android \
-            -alias engine -keyalg RSA -keysize 2048 -validity 365 -dname "CN=FreeRDP"
+          keytool -genkeypair -keystore "$PWD/trial.jks" -storetype JKS -storepass android -keypass android \
+            -alias trial -keyalg RSA -keysize 2048 -validity 365 -dname "CN=FreeRDP trial"
           cat > client/Android/Studio/release.properties <<EOF
-          RELEASE_STORE_FILE=$PWD/engine.jks
-          RELEASE_KEY_ALIAS=engine
+          RELEASE_STORE_FILE=$PWD/trial.jks
+          RELEASE_KEY_ALIAS=trial
           RELEASE_KEY_PASSWORD=android
           RELEASE_STORE_PASSWORD=android
           NDK_VERSION=$ndk
@@ -40,18 +40,19 @@ jobs:
           ABI_FILTERS=arm64-v8a
           SPLIT_ARCHITECTURES=arm64-v8a
           BUILD_UNIVERSAL=false
-          CMAKE_ARGUMENTS=-DWITH_FFMPEG=OFF;-DWITH_OPENH264=OFF;-DWITH_OPUS=ON;-DWITH_WEBP=ON;-DWITH_JPEG=ON;-DWITH_PNG=ON;-DWITH_CJSON=ON;-DWITH_OPENSSL=ON
-          VERSION_NAME=$VERSION
+          CMAKE_ARGUMENTS=-DWITH_FFMPEG=OFF;-DWITH_OPENH264=ON;-DWITH_OPUS=ON;-DWITH_WEBP=ON;-DWITH_JPEG=ON;-DWITH_PNG=ON;-DWITH_CJSON=ON;-DWITH_OPENSSL=ON
+          VERSION_NAME=$VERSION-trial
           VERSION_CODE=1
           EOF
           cat client/Android/Studio/release.properties
       - name: Build
         working-directory: client/Android/Studio
-        run: ./gradlew :freeRDPCore:assembleRelease --console=plain
+        run: ./gradlew :aFreeRDP:assembleRelease :freeRDPCore:assembleRelease --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: freerdp-android-arm64
           path: |
+            client/Android/Studio/aFreeRDP/build/outputs/apk/release/*.apk
             client/Android/Studio/freeRDPCore/build/outputs/aar/*.aar
           if-no-files-found: error
           retention-days: 14
