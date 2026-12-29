@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Phone</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #14110f; color: #d9c7a3; font: 14px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  main { flex: 1; min-height: 0; display: grid; place-items: center; padding: 8px; position: relative; }
+  canvas { max-width: 100%; max-height: 100%; min-height: 0; border-radius: 14px; touch-action: none; outline: none; }
+  main { overflow: hidden; }
+  #status { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; background: #14110fcc; }
+  #status:empty { display: none; }
+  #asleep { position: absolute; inset: 0; border: 0; border-radius: 0; background: #14110f; }
+  #asleep[hidden] { display: none; }
+  nav { display: flex; gap: 8px; padding: 0 8px 8px; justify-content: center; }
+  button { font: inherit; color: inherit; background: #2a231d; border: 1px solid #5b4932; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  button:hover { background: #3a3026; }
+</style>
+<main><canvas id="screen" tabindex="0" width="576" height="1280" aria-label="Phone screen"></canvas><button id="asleep" hidden>Your phone is asleep.<br>Click to wake it.</button><div id="status" role="status">Connecting to the phone…</div></main>
+<nav>
+  <button data-key="4">Back</button><button data-key="3">Home</button><button data-key="187">Recents</button><button data-key="26">Power</button>
+</nav>
+<script>
+const canvas = document.getElementById('screen'), status = document.getElementById('status'), pen = canvas.getContext('2d');
+const headers = { 'X-Phone-View': '1' };
+
+// Touches must arrive in order, so send one request at a time and merge whatever queues up meanwhile.
+let queue = [], sending = false;
+async function send(bytes) {
+  queue.push(bytes);
+  if (sending) return;
+  sending = true;
+  while (queue.length) {
+    const body = new Blob(queue); queue = [];
+    try { await fetch('/control', { method: 'POST', headers, body }); } catch { }
+  }
+  sending = false;
+}
+function message(size, fill) { const v = new DataView(new ArrayBuffer(size)); fill(v); send(v.buffer); }
+
+function key(code) {
+  for (const action of [0, 1]) message(14, v => { v.setUint8(0, 0); v.setUint8(1, action); v.setInt32(2, code); });
+}
+function text(value) {
+  const bytes = new TextEncoder().encode(value);
+  message(5 + bytes.length, v => { v.setUint8(0, 1); v.setUint32(1, bytes.length); new Uint8Array(v.buffer).set(bytes, 5); });
+}
+function place(v, at, e) {
+  const box = canvas.getBoundingClientRect();
+  const clamp = (n, max) => Math.max(0, Math.min(max - 1, Math.round(n)));
+  v.setInt32(at, clamp((e.clientX - box.left) * canvas.width / box.width, canvas.width));
+  v.setInt32(at + 4, clamp((e.clientY - box.top) * canvas.height / box.height, canvas.height));
+  v.setUint16(at + 8, canvas.width); v.setUint16(at + 10, canvas.height);
+}
+function touch(action, e) {
+  message(32, v => {
+    v.setUint8(0, 2); v.setUint8(1, action); v.setBigInt64(2, -2n); // -2 is scrcpy's "generic finger"
+    place(v, 10, e);
+    v.setUint16(22, action === 1 ? 0 : 0xffff);
+  });
+}
+let down = false;
+canvas.onpointerdown = e => { if (e.button) return; canvas.focus(); canvas.setPointerCapture(e.pointerId); down = true; touch(0, e); };
+canvas.onpointermove = e => { if (down) touch(2, e); };
+canvas.onpointerup = canvas.onpointercancel = e => { if (down) { down = false; touch(1, e); } };
+canvas.oncontextmenu = e => { e.preventDefault(); key(4); };
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  message(21, v => { v.setUint8(0, 3); place(v, 1, e); v.setInt16(15, Math.max(-32767, Math.min(32767, -e.deltaY / 100 * 2048))); });
+}, { passive: false });
+const keys = { Enter: 66, Backspace: 67, Delete: 112, Tab: 61, Escape: 4, ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22 };
+canvas.onkeydown = e => {
+  if (e.ctrlKey || e.metaKey || (e.altKey && e.key.length > 1)) return;
+  if (keys[e.key]) key(keys[e.key]); else if (e.key.length === 1) text(e.key); else return;
+  e.preventDefault();
+};
+document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => key(+b.dataset.key));
+
+const asleep = document.getElementById('asleep');
+async function checkSleep() {
+  try { asleep.hidden = (await (await fetch('/state', { headers })).text()) !== 'asleep'; } catch { }
+}
+asleep.onclick = async () => {
+  for (const action of [0, 1]) message(2, v => { v.setUint8(0, 4); v.setUint8(1, action); }); // turn the screen on
+  await new Promise(r => setTimeout(r, 500));
+  checkSleep();
+};
+(async () => { while (true) { if (!document.hidden) await checkSleep(); await new Promise(r => setTimeout(r, 3000)); } })();
+
+function join(a, b) { const c = new Uint8Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; }
+async function stream() {
+  const response = await fetch('/video', { headers });
+  if (!response.ok) throw new Error(await response.text());
+  let failure, config = new Uint8Array(0), ready = false, clock = 0;
+  const decoder = new VideoDecoder({
+    output(frame) {
+      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) { canvas.width = frame.displayWidth; canvas.height = frame.displayHeight; }
+      pen.drawImage(frame, 0, 0); frame.close(); status.textContent = '';
+      window.framesDrawn = (window.framesDrawn || 0) + 1;
+    },
+    error(e) { failure = e; }
+  });
+  const reader = response.body.getReader();
+  let data = new Uint8Array(0);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('The phone disconnected.');
+      if (failure) throw failure;
+      data = join(data, value);
+      while (data.length >= 12) { // Each packet is an 8-byte time, a 4-byte size, then H.264 data.
+        const size = new DataView(data.buffer, data.byteOffset).getUint32(8);
+        if (size > 2e7) throw new Error('Unexpected video data. Is this scrcpy version supported?');
+        if (data.length < 12 + size) break;
+        let packet = data.slice(12, 12 + size);
+        data = data.subarray(12 + size);
+        const type = packet[packet[2] === 1 ? 3 : 4] & 31;
+        if (type === 7) {
+          const at = packet[2] === 1 ? 4 : 5;
+          const codec = 'avc1.' + [...packet.slice(at, at + 3)].map(b => b.toString(16).padStart(2, '0')).join('');
+          decoder.configure({ codec, optimizeForLatency: true });
+          config = packet; ready = false;
+          continue;
+        }
+        const isKey = type === 5;
+        if (!ready && !isKey) continue;
+        if (isKey) { packet = join(config, packet); ready = true; }
+        decoder.decode(new EncodedVideoChunk({ type: isKey ? 'key' : 'delta', timestamp: clock += 33333, data: packet }));
+      }
+    }
+  } finally { reader.cancel().catch(() => {}); if (decoder.state !== 'closed') decoder.close(); }
+}
+(async () => {
+  while (true) {
+    try { await stream(); } catch (e) { console.warn(e); status.textContent = `${e.message} Trying again…`; }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+})();
+</script>
+</html>
