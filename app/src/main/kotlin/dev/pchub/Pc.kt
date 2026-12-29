@@ -1,11 +1,47 @@
 package dev.pchub
 
-enum class Power { On, Waking, Off }
+import org.json.JSONObject
 
-data class Pc(
+/** Checking is before the first answer. Stopping lasts from the shutdown order until the PC goes quiet. */
+enum class Power { Checking, On, Waking, Stopping, Off }
+
+/** A PC that you added. [id] is its network adapter's address, which never changes. */
+data class SavedPc(
     val id: String,
     val name: String,
-    val power: Power,
-    /** Replaces the usual status line, for example while Remote Desktop is opening. */
-    val note: String? = null,
-)
+    val address: String,
+    /** SHA-256 of the PC's SSH host key, so the app can tell it is talking to the right PC. */
+    val hostKey: String,
+    /** The shortcut that Windows App gave us for this PC. Null until you link it. */
+    val shortcut: String? = null,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id).put("name", name).put("address", address).put("hostKey", hostKey).putOpt("shortcut", shortcut)
+
+    companion object {
+        fun fromJson(json: JSONObject) = SavedPc(
+            json.getString("id"),
+            json.getString("name"),
+            json.getString("address"),
+            json.getString("hostKey"),
+            json.optString("shortcut").ifEmpty { null },
+        )
+
+        private val mac = Regex("[0-9A-F]{12}")
+        private val ipv4 = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
+        private val sha256 = Regex("[A-Za-z0-9+/]{43}")
+
+        /** Reads the QR code that tools/pc-setup.ps1 shows. Returns null if it is any other code. */
+        fun fromQr(text: String): SavedPc? {
+            val parts = text.split("|")
+            if (parts.size != 5 || parts[0] != "PCHUB1") return null
+            val (_, name, address, id, hostKey) = parts
+            val numbers = ipv4.matchEntire(address)?.groupValues?.drop(1)?.map(String::toInt) ?: return null
+            if (name.isBlank() || numbers.any { it > 255 } || !mac.matches(id) || !sha256.matches(hostKey)) return null
+            return SavedPc(id, name, address, hostKey)
+        }
+    }
+}
+
+/** What the home screen shows for one PC. */
+data class PcView(val id: String, val name: String, val power: Power, val status: String, val linked: Boolean)

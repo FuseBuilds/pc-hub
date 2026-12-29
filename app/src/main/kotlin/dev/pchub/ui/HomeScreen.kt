@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,7 +38,10 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,25 +58,32 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import dev.pchub.Pc
+import dev.pchub.PcView
 import dev.pchub.Power
 
 @Composable
 fun HomeScreen(
-    pcs: List<Pc>,
-    selected: Pc,
+    pcs: List<PcView>,
+    selected: PcView?,
     onSelect: (String) -> Unit,
     onConnect: () -> Unit,
     onShutDown: () -> Unit,
+    onAdd: () -> Unit,
+    onLink: (String) -> Unit,
+    onRename: (String, String) -> Unit,
+    onRemove: (String) -> Unit,
 ) {
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
     CompositionLocalProvider(
         LocalContentColor provides Palette.Text,
         LocalTextStyle provides MaterialTheme.typography.bodyLarge,
@@ -83,75 +93,98 @@ fun HomeScreen(
                 Modifier.weight(1f).fillMaxWidth().statusBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Header(selected)
+                Header(selected?.name ?: "PC Hub", selected?.status ?: "No PCs yet", onAdd)
                 Spacer(Modifier.weight(1f))
-                BigButton(selected, onConnect)
+                BigButton(selected?.power, if (selected == null) onAdd else onConnect)
                 Spacer(Modifier.height(28.dp))
                 // Keeps its space when hidden, so the big button never moves.
                 Box(Modifier.height(56.dp)) {
-                    if (selected.power == Power.On) ShutDownButton(onShutDown)
+                    if (selected?.power == Power.On) ShutDownButton(onShutDown)
                 }
                 Spacer(Modifier.weight(1f))
             }
-            PcList(pcs, selected.id, onSelect)
+            if (selected != null) PcList(pcs, selected.id, onSelect, onHold = { editing = it })
+        }
+        pcs.find { it.id == editing }?.let { pc ->
+            EditPc(
+                pc,
+                onClose = { editing = null },
+                onRename = { onRename(pc.id, it) },
+                onLink = { onLink(pc.id) },
+                onRemove = { onRemove(pc.id) },
+            )
         }
     }
 }
 
 @Composable
-private fun Header(pc: Pc) {
-    val status = pc.note ?: when (pc.power) {
-        Power.On -> "On and ready"
-        Power.Waking -> "Waking up, then connecting"
-        Power.Off -> "Switched off"
-    }
-    Column(Modifier.fillMaxWidth().padding(start = 28.dp, end = 24.dp, top = 16.dp)) {
-        Text(
-            pc.name,
-            Modifier.semantics { heading() },
-            fontSize = 40.sp,
-            lineHeight = 44.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = (-0.02).em,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            status,
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            color = Palette.Soft,
-            fontSize = 18.sp,
-        )
+private fun Header(title: String, status: String, onAdd: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 28.dp, end = 24.dp, top = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                Modifier.semantics { heading() },
+                fontSize = 40.sp,
+                lineHeight = 44.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.02).em,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                status,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = Palette.Soft,
+                fontSize = 18.sp,
+            )
+        }
+        Canvas(
+            Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Palette.Raised)
+                .clickable(role = Role.Button, onClickLabel = "Add a PC", onClick = onAdd)
+                .semantics { contentDescription = "Add a PC" },
+        ) {
+            val arm = 7.dp.toPx()
+            val pen = 2.2f.dp.toPx()
+            drawLine(Palette.Text, center - Offset(arm, 0f), center + Offset(arm, 0f), pen, StrokeCap.Round)
+            drawLine(Palette.Text, center - Offset(0f, arm), center + Offset(0f, arm), pen, StrokeCap.Round)
+        }
     }
 }
 
+/** [power] is null when there are no PCs yet. */
 @Composable
-private fun BigButton(pc: Pc, onClick: () -> Unit) {
+private fun BigButton(power: Power?, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, label = "press")
     val fill by animateColorAsState(
-        when (pc.power) {
-            Power.On -> Palette.Coral
-            Power.Waking -> Palette.Ember
-            Power.Off -> Palette.Raised
+        when (power) {
+            Power.On, null -> Palette.Coral
+            Power.Waking, Power.Stopping -> Palette.Ember
+            Power.Off, Power.Checking -> Palette.Raised
         },
         tween(600),
         label = "fill",
     )
     val ink by animateColorAsState(
-        when (pc.power) {
-            Power.On -> Palette.OnCoral
-            Power.Waking -> Palette.OnEmber
-            Power.Off -> Palette.Text
+        when (power) {
+            Power.On, null -> Palette.OnCoral
+            Power.Waking, Power.Stopping -> Palette.OnEmber
+            Power.Off, Power.Checking -> Palette.Text
         },
         tween(600),
         label = "ink",
     )
     Box(Modifier.size(280.dp), contentAlignment = Alignment.Center) {
-        PowerRing(pc.power)
+        PowerRing(power ?: Power.On)
         Column(
             Modifier
                 .size(236.dp)
@@ -165,11 +198,14 @@ private fun BigButton(pc: Pc, onClick: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
         ) {
-            LargeMonitor(ink, showPrompt = pc.power == Power.On)
+            LargeMonitor(ink, showPrompt = power == Power.On)
             Text(
-                when (pc.power) {
+                when (power) {
+                    null -> "Add a PC"
+                    Power.Checking -> "Checking"
                     Power.On -> "Connect"
                     Power.Waking -> "Waking"
+                    Power.Stopping -> "Stopping"
                     Power.Off -> "Wake"
                 },
                 color = ink,
@@ -180,19 +216,19 @@ private fun BigButton(pc: Pc, onClick: () -> Unit) {
     }
 }
 
-/** A full ring when the PC is on, a turning arc while it wakes, and only the track when it is off. */
+/** A full ring when the PC is on, a turning arc while it wakes or stops, and only the track when it is off. */
 @Composable
 private fun PowerRing(power: Power) {
     val sweep by animateFloatAsState(
         when (power) {
             Power.On -> 360f
-            Power.Waking -> 100f
-            Power.Off -> 0f
+            Power.Waking, Power.Stopping -> 100f
+            Power.Off, Power.Checking -> 0f
         },
         tween(700),
         label = "sweep",
     )
-    val turn = if (power == Power.Waking) {
+    val turn = if (power == Power.Waking || power == Power.Stopping) {
         val forever = rememberInfiniteTransition(label = "waking")
         forever.animateFloat(0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "turn").value
     } else {
@@ -259,7 +295,7 @@ private fun ShutDownButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun PcList(pcs: List<Pc>, selectedId: String, onSelect: (String) -> Unit) {
+private fun PcList(pcs: List<PcView>, selectedId: String, onSelect: (String) -> Unit, onHold: (String) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -271,26 +307,26 @@ private fun PcList(pcs: List<Pc>, selectedId: String, onSelect: (String) -> Unit
             .padding(start = 14.dp, end = 14.dp, top = 18.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        pcs.forEach { pc -> PcRow(pc, pc.id == selectedId) { onSelect(pc.id) } }
+        pcs.forEach { pc -> PcRow(pc, pc.id == selectedId, onClick = { onSelect(pc.id) }, onHold = { onHold(pc.id) }) }
     }
 }
 
 @Composable
-private fun PcRow(pc: Pc, picked: Boolean, onClick: () -> Unit) {
+private fun PcRow(pc: PcView, picked: Boolean, onClick: () -> Unit, onHold: () -> Unit) {
     val back by animateColorAsState(if (picked) Palette.Picked else Palette.Sheet, label = "row")
     val screen by animateColorAsState(
         when (pc.power) {
             Power.On -> Palette.Coral
-            Power.Waking -> Color(0xFF8A4A48)
-            Power.Off -> Color.Transparent
+            Power.Waking, Power.Stopping -> Color(0xFF8A4A48)
+            Power.Off, Power.Checking -> Color.Transparent
         },
         tween(500),
         label = "screen",
     )
     val line = when (pc.power) {
         Power.On -> Palette.CoralLine
-        Power.Waking -> Color(0xFFD99A8B)
-        Power.Off -> Color(0xFF8D7A8B)
+        Power.Waking, Power.Stopping -> Color(0xFFD99A8B)
+        Power.Off, Power.Checking -> Color(0xFF8D7A8B)
     }
     Row(
         Modifier
@@ -298,7 +334,8 @@ private fun PcRow(pc: Pc, picked: Boolean, onClick: () -> Unit) {
             .heightIn(min = 88.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(back)
-            .selectable(picked, role = Role.Tab, onClick = onClick)
+            .combinedClickable(role = Role.Tab, onLongClickLabel = "Change this PC", onLongClick = onHold, onClick = onClick)
+            .semantics { this.selected = picked }
             .padding(start = 18.dp, end = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -323,11 +360,13 @@ private fun PcRow(pc: Pc, picked: Boolean, onClick: () -> Unit) {
         )
         Text(
             when (pc.power) {
+                Power.Checking -> "Checking"
                 Power.On -> "On"
                 Power.Waking -> "Waking"
+                Power.Stopping -> "Stopping"
                 Power.Off -> "Off"
             },
-            color = if (pc.power == Power.Off) Palette.Faint else Palette.CoralText,
+            color = if (pc.power == Power.Off || pc.power == Power.Checking) Palette.Faint else Palette.CoralText,
             fontSize = 17.sp,
         )
     }

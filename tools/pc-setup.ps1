@@ -1,18 +1,28 @@
-# Turns on Windows' SSH server so that one key can run one fixed command and nothing else.
-# Run as administrator.
-#   .\tools\ssh-setup.ps1 -PublicKeyFile <key.pub>    set up, with a harmless stand-in command
-#   .\tools\ssh-setup.ps1 -Remove                     undo everything
-param([string]$PublicKeyFile, [string]$Command = 'C:\Windows\System32\whoami.exe /user /priv', [switch]$Remove)
+# Gets one home PC ready for the PC Hub phone app, then shows a QR code to scan. Run it once on each PC.
+# It turns on Windows' SSH server so that the phone's key can run one fixed command, shut down, and nothing else.
+# It also turns off Fast Startup and turns on the network adapter's wake settings.
+# For home desktop PCs only. It refuses to run on laptops and on PCs managed by an organisation.
+#   .\pc-setup.ps1                 set up, using phone.pub from the same folder
+#   .\pc-setup.ps1 -Remove         undo the SSH server, account and firewall rule
+#   .\pc-setup.ps1 -Command "C:\Windows\System32\whoami.exe /user /priv"    a harmless stand-in, for testing
+param(
+    [string]$PublicKeyFile = (Join-Path $PSScriptRoot 'phone.pub'),
+    [string]$Command = 'C:\Windows\System32\shutdown.exe /s /f /t 0',
+    [switch]$Remove
+)
 $ErrorActionPreference = 'Stop'
-$log = Join-Path $PSScriptRoot '..\local\ssh-setup.log'
-Start-Transcript -Path $log -Force | Out-Null
+$me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    $again = "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" -PublicKeyFile `"$PublicKeyFile`" -Command `"$Command`""
+    if ($Remove) { $again += ' -Remove' }
+    Start-Process powershell -Verb RunAs -ArgumentList $again
+    return
+}
+Start-Transcript -Path (Join-Path $PSScriptRoot 'pc-setup.log') -Force | Out-Null
 try {
-    $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-    if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this as administrator.' }
     $account = 'pchub'; $rule = 'PCHub-SSH'; $block = 'PCHub-SSH-Block'; $mark = '# Written by PC Hub'
     $ssh = "$env:ProgramData\ssh"; $config = "$ssh\sshd_config"; $keys = "$ssh\pchub_authorized_keys"
     $capability = 'OpenSSH.Server~~~~0.0.1.0'
-
     if ((Test-Path $config) -and (Get-Content $config -TotalCount 1) -ne $mark) { throw 'This PC already has its own SSH server settings. Nothing was changed.' }
 
     if ($Remove) {
@@ -26,8 +36,10 @@ try {
         return
     }
 
+    if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain -or ((dsregcmd /status) -match 'AzureAdJoined\s*:\s*YES')) { throw 'An organisation manages this PC. PC Hub is for home PCs only, so nothing was changed.' }
+    if (Get-CimInstance Win32_Battery) { throw 'This looks like a laptop. PC Hub is for home desktop PCs only, so nothing was changed.' }
     $publicKey = (Get-Content $PublicKeyFile -Raw).Trim()
-    if ($publicKey -notmatch '^ssh-ed25519 [A-Za-z0-9+/=]+( [\w@.-]+)?$') { throw 'That is not an ed25519 public key.' }
+    if ($publicKey -notmatch '^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+( [\w@.-]+)?$') { throw 'That is not a phone key.' }
 
     # The server may start as soon as it is installed, so block the port and write the settings first.
     Remove-NetFirewallRule -Name $block -ErrorAction SilentlyContinue
@@ -107,7 +119,46 @@ ForceCommand $Command
     Set-Service sshd -StartupType Automatic
     Start-Service sshd
     Remove-NetFirewallRule -Name $block
-    Get-Service sshd | Format-Table Name, Status, StartType -AutoSize | Out-String
-    'DONE: ready to test.'
+    if ((Get-Service sshd).Status -ne 'Running') { throw 'The SSH server did not stay running.' }
+
+    '5. Checking that this PC can be woken.'
+    $power = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+    if ((Get-ItemProperty $power -ErrorAction SilentlyContinue).HiberbootEnabled -ne 0) {
+        Set-ItemProperty $power HiberbootEnabled 0 -Type DWord
+        '   Turned off Fast Startup, which stops some PCs waking after a shutdown.'
+    }
+    $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + (Get-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4).InterfaceMetric } | Select-Object -First 1
+    $adapter = Get-NetAdapter -InterfaceIndex $route.ifIndex
+    $address = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 | Where-Object AddressState -eq 'Preferred' | Select-Object -First 1).IPAddress
+    "   $($adapter.InterfaceDescription), driver $($adapter.DriverVersion) from $($adapter.DriverProvider)"
+    if ($adapter.PhysicalMediaType -ne '802.3') { Write-Warning 'This PC is not using a network cable, so the phone probably cannot wake it.' }
+    if ($adapter.InterfaceDescription -match '82579V' -and $adapter.DriverProvider -eq 'Microsoft') { Write-Warning "Microsoft's driver is back. This adapter only wakes with Intel's driver 12.15.31.4." }
+    # These take effect at the next restart, so a Remote Desktop session is not cut off.
+    $wanted = @{ '*WakeOnMagicPacket' = 1; '*EEE' = 0; 'EEELinkAdvertisement' = 0; 'EnablePME' = 1; 'ReduceSpeedOnPowerDown' = 0; 'S5WakeOnLan' = 1 }
+    $restart = $false
+    foreach ($setting in Get-NetAdapterAdvancedProperty -Name $adapter.Name | Where-Object { $wanted.ContainsKey("$($_.RegistryKeyword)") }) {
+        $value = "$($wanted[$setting.RegistryKeyword])"
+        if ("$($setting.RegistryValue)" -eq $value) { continue }
+        Set-NetAdapterAdvancedProperty -Name $adapter.Name -RegistryKeyword $setting.RegistryKeyword -RegistryValue $value -NoRestart
+        "   Changed $($setting.RegistryKeyword) from $($setting.RegistryValue) to $value."
+        $restart = $true
+    }
+    if ($restart) { Write-Warning 'Restart this PC once before testing whether it wakes.' }
+    if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server').fDenyTSConnections -ne 0) { Write-Warning 'Remote Desktop is turned off on this PC.' }
+
+    '6. Showing the QR code. Scan it with the + button in PC Hub, then close its window.'
+    $hostKey = [Convert]::FromBase64String((Get-Content "$ssh\ssh_host_ecdsa_key.pub" -Raw).Split(' ')[1])
+    $print = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($hostKey)).TrimEnd('=')
+    $text = 'PCHUB1', $env:COMPUTERNAME, $address, $adapter.MacAddress.Replace('-', ''), $print -join '|'
+    Add-Type -TypeDefinition (Get-Content (Join-Path $PSScriptRoot 'qr.cs') -Raw)
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $cells = [PcHubQr]::Make($text); $cell = 12; $edge = 4 * $cell; $side = 41 * $cell + 2 * $edge
+    $picture = New-Object Drawing.Bitmap $side, $side
+    $pen = [Drawing.Graphics]::FromImage($picture); $pen.Clear([Drawing.Color]::White)
+    for ($y = 0; $y -lt 41; $y++) { for ($x = 0; $x -lt 41; $x++) { if ($cells[$y, $x]) { $pen.FillRectangle([Drawing.Brushes]::Black, $edge + $x * $cell, $edge + $y * $cell, $cell, $cell) } } }
+    $window = New-Object Windows.Forms.Form -Property @{ Text = "Scan with PC Hub: $env:COMPUTERNAME"; ClientSize = "$side, $side"; StartPosition = 'CenterScreen'; TopMost = $true; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false }
+    $window.Controls.Add((New-Object Windows.Forms.PictureBox -Property @{ Image = $picture; Dock = 'Fill' }))
+    [void]$window.ShowDialog()
+    'DONE: this PC is ready. Run this again to show the QR code again.'
 } catch { "FAILED: $($_.Exception.Message)"; $_.ScriptStackTrace }
 finally { Stop-Transcript | Out-Null }
