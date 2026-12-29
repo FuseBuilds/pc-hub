@@ -9,12 +9,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,9 +78,12 @@ fun LinkQuestion(pcName: String, shortcutName: String, onYes: () -> Unit, onNo: 
 @Composable
 fun SignInQuestion(pc: PcView, onClose: () -> Unit, onSave: (SignIn) -> Unit, onWindowsApp: () -> Unit) {
     // Not saveable, so the password never leaves memory.
-    var username by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf(pc.username) }
     var password by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
+    // With the username filled in, only the password is left to type.
+    val passwordBox = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (pc.username.isNotEmpty()) passwordBox.requestFocus() }
     val ready = username.isNotBlank() && password.isNotEmpty()
     AlertDialog(
         onDismissRequest = onClose,
@@ -96,6 +102,7 @@ fun SignInQuestion(pc: PcView, onClose: () -> Unit, onSave: (SignIn) -> Unit, on
                 OutlinedTextField(
                     password,
                     { password = it },
+                    Modifier.focusRequester(passwordBox),
                     singleLine = true,
                     label = { Text("Password") },
                     supportingText = { Text("Not your PIN. Saved encrypted on this phone.") },

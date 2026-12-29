@@ -1,10 +1,10 @@
-// Draws a QR code: version 6 (41 x 41), error correction M, byte mode, up to 106 bytes. Written for Windows' own C# 5 compiler.
+// Draws a QR code: version 6 (41 x 41), error correction L, byte mode, up to 134 bytes. Written for Windows' own C# 5 compiler.
 using System;
 using System.Text;
 
 public static class PcHubQr
 {
-    const int Size = 41, Blocks = 4, DataPerBlock = 27, EccPerBlock = 16;
+    const int Size = 41, Blocks = 2, DataPerBlock = 68, EccPerBlock = 18;
     static readonly bool[,] dark = new bool[Size, Size];
     static readonly bool[,] fixedCell = new bool[Size, Size];
 
@@ -100,7 +100,7 @@ public static class PcHubQr
         Square(3, Size - 4, 4, true);
         Square(34, 34, 2, false);
 
-        const int format = 0x5412; // Error correction M with mask 0
+        const int format = 0x77C4; // Error correction L with mask 0
         for (int i = 0; i < 15; i++)
         {
             bool on = ((format >> i) & 1) != 0;

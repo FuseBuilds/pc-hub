@@ -148,7 +148,19 @@ ForceCommand $Command
     '6. Showing the QR code. Scan it with the + button in PC Hub, then close its window.'
     $hostKey = [Convert]::FromBase64String((Get-Content "$ssh\ssh_host_ecdsa_key.pub" -Raw).Split(' ')[1])
     $print = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($hostKey)).TrimEnd('=')
-    $text = 'PCHUB1', $env:COMPUTERNAME, $address, $adapter.MacAddress.Replace('-', ''), $print -join '|'
+    # The phone fills this in, so only the password has to be typed. It belongs to whoever is at the screen, who may not be the administrator.
+    $session = (Get-Process -Id $PID).SessionId
+    $person = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session | Select-Object -First 1 -ExpandProperty UserName
+    if (-not $person) { $person = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+    $sid = (New-Object Security.Principal.NTAccount $person).Translate([Security.Principal.SecurityIdentifier]).Value
+    $username = $person.Split('\')[-1]
+    if ((Get-LocalUser -SID $sid -ErrorAction SilentlyContinue).PrincipalSource -eq 'MicrosoftAccount') {
+        $email = Get-ChildItem "Registry::HKEY_USERS\$sid\Software\Microsoft\IdentityCRL\UserExtendedProperties" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty PSChildName
+        if ($email -match '^[^@\s|]+@[^@\s|]+$') { $username = $email }
+    }
+    $text = 'PCHUB2', $env:COMPUTERNAME, $address, $adapter.MacAddress.Replace('-', ''), $print, $username -join '|'
+    # Too long for the code, so it is typed on the phone instead.
+    if ([Text.Encoding]::UTF8.GetByteCount($text) -gt 134) { $text = $text.Substring(0, $text.LastIndexOf('|') + 1) }
     Add-Type -TypeDefinition $packed['qr.cs']
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $cells = [PcHubQr]::Make($text); $cell = 12; $edge = 4 * $cell; $side = 41 * $cell + 2 * $edge

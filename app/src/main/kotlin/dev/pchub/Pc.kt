@@ -19,9 +19,11 @@ data class SavedPc(
     val shortcut: String? = null,
     /** The Remote Desktop certificate this PC showed last time. */
     val certificate: String? = null,
+    /** The Windows username, to fill in when asking for the password. */
+    val username: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("name", name).put("computer", computer).put("address", address).put("hostKey", hostKey).putOpt("shortcut", shortcut).putOpt("certificate", certificate)
+        .put("id", id).put("name", name).put("computer", computer).put("address", address).put("hostKey", hostKey).putOpt("shortcut", shortcut).putOpt("certificate", certificate).putOpt("username", username)
 
     companion object {
         fun fromJson(json: JSONObject) = SavedPc(
@@ -33,23 +35,24 @@ data class SavedPc(
             json.getString("hostKey"),
             json.optString("shortcut").ifEmpty { null },
             json.optString("certificate").ifEmpty { null },
+            json.optString("username").ifEmpty { null },
         )
 
         private val mac = Regex("[0-9A-F]{12}")
         private val ipv4 = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
         private val sha256 = Regex("[A-Za-z0-9+/]{43}")
 
-        /** Reads the QR code that tools/pc-setup.ps1 shows. Returns null if it is any other code. */
+        /** Reads the QR code that tools/pc-setup.ps1 shows. Codes before PCHUB2 had no username. Returns null if it is any other code. */
         fun fromQr(text: String): SavedPc? {
             val parts = text.split("|")
-            if (parts.size != 5 || parts[0] != "PCHUB1") return null
+            if (!(parts.size == 6 && parts[0] == "PCHUB2") && !(parts.size == 5 && parts[0] == "PCHUB1")) return null
             val (_, name, address, id, hostKey) = parts
             val numbers = ipv4.matchEntire(address)?.groupValues?.drop(1)?.map(String::toInt) ?: return null
             if (name.isBlank() || numbers.any { it > 255 } || !mac.matches(id) || !sha256.matches(hostKey)) return null
-            return SavedPc(id, name, name, address, hostKey)
+            return SavedPc(id, name, name, address, hostKey, username = parts.getOrNull(5)?.ifBlank { null })
         }
     }
 }
 
 /** What the home screen shows for one PC. */
-data class PcView(val id: String, val name: String, val computer: String, val power: Power, val status: String, val linked: Boolean, val signedIn: Boolean)
+data class PcView(val id: String, val name: String, val computer: String, val power: Power, val status: String, val linked: Boolean, val signedIn: Boolean, val username: String)

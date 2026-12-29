@@ -43,9 +43,12 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     val pcs: List<PcView>
         get() = saved.map { pc ->
             val now = live[pc.id] ?: Live()
-            PcView(pc.id, pc.name, pc.computer, now.power, now.note ?: describe(now.power), pc.shortcut != null, pc.id in signedIn)
+            PcView(pc.id, pc.name, pc.computer, now.power, now.note ?: describe(now.power), pc.shortcut != null, pc.id in signedIn, usernameFor(pc))
         }
     val selected: PcView? get() = pcs.find { it.id == pickedId } ?: pcs.firstOrNull()
+
+    /** Most likely the same person uses every PC, so another PC's username is a good guess. */
+    private fun usernameFor(pc: SavedPc) = pc.username ?: saved.firstNotNullOfOrNull { it.username }.orEmpty()
 
     private fun describe(power: Power) = when (power) {
         Power.Checking -> "Checking"
@@ -64,7 +67,7 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     /** Adds a PC, or refreshes its details if it was added before. */
     fun add(pc: SavedPc) {
         val before = find(pc.id)
-        change(if (before == null) saved + pc else saved.map { if (it.id == pc.id) pc.copy(name = it.name, shortcut = it.shortcut, certificate = it.certificate) else it })
+        change(if (before == null) saved + pc else saved.map { if (it.id == pc.id) pc.copy(name = it.name, shortcut = it.shortcut, certificate = it.certificate, username = pc.username ?: it.username) else it })
         pickedId = pc.id
     }
 
@@ -83,6 +86,7 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     fun saveSignIn(id: String, signIn: SignIn) {
         signIns.save(id, signIn)
         signedIn = signedIn + id
+        edit(id) { it.copy(username = signIn.username) }
     }
 
     fun signInFor(id: String): SignIn? = signIns.load(id).also { if (it == null) signedIn = signedIn - id }
