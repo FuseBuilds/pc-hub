@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 /**
  * Shows the PC's desktop and turns the whole of it into a laptop trackpad:
  * one finger moves the pointer, a tap clicks, two fingers scroll, a two-finger tap right-clicks, a pinch zooms, and a tap
- * followed at once by a drag holds the left button.
+ * followed at once by a drag holds the left button. While zoomed in, two fingers move the view and do not scroll.
  */
 @SuppressLint("ViewConstructor")
 class DesktopView(context: Context, private val desktop: Desktop) : View(context) {
@@ -46,8 +46,8 @@ class DesktopView(context: Context, private val desktop: Desktop) : View(context
     private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     // Where the PC's pointer is, in the PC's own pixels.
-    private var pointerX = -1f
-    private var pointerY = -1f
+    private var pointerX = 0f
+    private var pointerY = 0f
 
     private var zoom = 1f
     private var left = 0f
@@ -69,6 +69,7 @@ class DesktopView(context: Context, private val desktop: Desktop) : View(context
     override fun onDetachedFromWindow() {
         letGo()
         desktop.onChanged = {}
+        removeCallbacks(reshape)
         super.onDetachedFromWindow()
     }
 
@@ -91,16 +92,44 @@ class DesktopView(context: Context, private val desktop: Desktop) : View(context
         return min(width.toFloat() / picture.width, height.toFloat() / picture.height) * zoom
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = follow()
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        follow()
+        // Waits for the phone to finish turning.
+        removeCallbacks(reshape)
+        triesLeft = 20
+        postDelayed(reshape, 250)
+    }
+
+    /** Gives the desktop the same shape as the phone. Windows takes the request only once the session has settled. */
+    private val reshape = object : Runnable {
+        override fun run() {
+            val picture = desktop.picture ?: return
+            val (wide, high) = desktopSize(width, height)
+            if (picture.width == wide && picture.height == high) return
+            if (!desktop.askForSize(wide, high) && --triesLeft > 0) postDelayed(this, 500)
+        }
+    }
+    private var triesLeft = 0
+
+    /** The desktop's size when it was last drawn, to notice when Windows changes it. */
+    private var drawnWidth = 0
+    private var drawnHeight = 0
+
+    private fun noticeNewSize(width: Int, height: Int) {
+        if (width == drawnWidth && height == drawnHeight) return
+        // Keeps the pointer in the same part of the desktop. It starts in the middle.
+        pointerX = if (drawnWidth == 0) width / 2f else pointerX * width / drawnWidth
+        pointerY = if (drawnHeight == 0) height / 2f else pointerY * height / drawnHeight
+        drawnWidth = width
+        drawnHeight = height
+        zoom = 1f
+        follow()
+    }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Color.BLACK)
         val picture = desktop.picture ?: return
-        if (pointerX < 0) {
-            pointerX = picture.width / 2f
-            pointerY = picture.height / 2f
-            follow()
-        }
+        noticeNewSize(picture.width, picture.height)
         val scale = scale()
         canvas.save()
         canvas.translate(left, top)
@@ -134,10 +163,40 @@ class DesktopView(context: Context, private val desktop: Desktop) : View(context
     }
 
     private fun place(start: Float, pointer: Float, content: Float, room: Float): Float {
-        if (content <= room) return (room - content) / 2
-        val margin = min(56 * density, room / 4)
-        val seen = min(max(start, margin - pointer), room - margin - pointer)
-        return seen.coerceIn(room - content, 0f)
+        val margin = margin(room)
+        return within(min(max(start, margin - pointer), room - margin - pointer), content, room)
+    }
+
+    private fun margin(room: Float) = min(56 * density, room / 4)
+
+    /** Stops the view going past the desktop's edges, and centres a desktop that fits. */
+    private fun within(start: Float, content: Float, room: Float) =
+        if (content <= room) (room - content) / 2 else start.coerceIn(room - content, 0f)
+
+    /** After the view is moved, brings the pointer along if it would be left out of sight. */
+    private fun bringPointer() {
+        val picture = desktop.picture ?: return
+        val scale = scale()
+        val room = (height - covered).toFloat()
+        left = within(left, picture.width * scale, width.toFloat())
+        top = within(top, picture.height * scale, room)
+        val x = pull(pointerX * scale, left, picture.width * scale, width.toFloat()) / scale
+        val y = pull(pointerY * scale, top, picture.height * scale, room) / scale
+        if (x != pointerX || y != pointerY) {
+            pointerX = x.coerceIn(0f, picture.width - 1f)
+            pointerY = y.coerceIn(0f, picture.height - 1f)
+            send(MOVE)
+        }
+        invalidate()
+    }
+
+    private fun pull(pointer: Float, start: Float, content: Float, room: Float): Float {
+        if (content <= room) return pointer
+        val margin = margin(room)
+        // At the desktop's own edge the pointer may go right up to it.
+        val low = if (start >= 0f) 0f else margin - start
+        val high = if (start <= room - content) content else room - margin - start
+        return if (pointer < low) low else if (pointer > high) high else pointer
     }
 
     // ---- Trackpad
@@ -156,7 +215,7 @@ class DesktopView(context: Context, private val desktop: Desktop) : View(context
     private var holding = false
     private val release = Runnable { letGo() }
 
-    private enum class TwoFingers { Undecided, Scrolling, Zooming }
+    private enum class TwoFingers { Undecided, Scrolling, Moving, Zooming }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -245,20 +304,25 @@ class DesktopView(context: Context, private val desktop: Desktop) : View(context
             val slid = hypot(dx, dy)
             if (max(pinched, slid) < slop) return
             moved = true
-            twoFingers = if (pinched > slid * 1.5f) TwoFingers.Zooming else TwoFingers.Scrolling
+            twoFingers = if (pinched > slid * 1.5f) TwoFingers.Zooming else if (zoom > 1.02f) TwoFingers.Moving else TwoFingers.Scrolling
             span = newSpan
             mark(event)
             return
         }
         mark(event)
-        if (twoFingers == TwoFingers.Zooming) {
-            val before = scale()
-            zoom = (zoom * newSpan / max(span, 1f)).coerceIn(1f, 5f)
+        if (twoFingers != TwoFingers.Scrolling) {
+            left += dx
+            top += dy
+            if (twoFingers == TwoFingers.Zooming) {
+                val before = scale()
+                zoom = (zoom * newSpan / max(span, 1f)).coerceIn(1f, 5f)
+                // Keeps what is between the fingers between them.
+                val grown = scale() / before
+                left = lastX - (lastX - left) * grown
+                top = lastY - (lastY - top) * grown
+            }
             span = newSpan
-            // Zooms around the pointer, so what it points at stays put.
-            left += pointerX * (before - scale())
-            top += pointerY * (before - scale())
-            follow()
+            bringPointer()
         } else {
             val perPixel = WHEEL_NOTCH / (40 * density)
             scrollY = wheel(WHEEL, scrollY + dy * perPixel)
@@ -376,6 +440,9 @@ class DesktopView(context: Context, private val desktop: Desktop) : View(context
         const val HOLD_MS = 180L
     }
 }
+
+/** The nearest size to this that Windows accepts and video handles well. */
+fun desktopSize(width: Int, height: Int): Pair<Int, Int> = width.coerceIn(200, 8192) / 4 * 4 to height.coerceIn(200, 8192) / 4 * 4
 
 /** Sends typing to the PC. Ctrl and Alt wait for the next key, as a phone can't hold two at once. */
 class Keys(private val desktop: Desktop) {

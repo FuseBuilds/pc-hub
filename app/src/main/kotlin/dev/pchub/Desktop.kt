@@ -68,7 +68,7 @@ open class Desktop(
             "/sec:nla",
             "/size:${width}x$height", "/bpp:32", "/scale-desktop:200", "/scale-device:180",
             "/network:auto", "/gfx:AVC444,AVC420,RFX,progressive", "+fonts", "+wallpaper", "+themes", "+window-drag",
-            "-clipboard", "/audio-mode:2", "/kbd:unicode:on", "/auto-reconnect", "/log-level:WARN",
+            "/disp", "-clipboard", "/audio-mode:2", "/kbd:unicode:on", "/auto-reconnect", "/log-level:WARN",
         )
         synchronized(gate) {
             session = LibFreeRDP.open(context, options, this)
@@ -99,6 +99,9 @@ open class Desktop(
     open fun key(code: Int, down: Boolean) = withSession { LibFreeRDP.sendKey(it, code, down) }
 
     open fun character(character: Char) = withSession { LibFreeRDP.sendCharacter(it, character) }
+
+    /** Asks Windows to reshape the desktop. Returns false if it is too early, so try again shortly. */
+    open fun askForSize(width: Int, height: Int): Boolean = synchronized(gate) { live && LibFreeRDP.askForSize(session, width, height) }
 
     /** The engine frees the session a moment after it ends, so nothing may reach it from then on. */
     private inline fun withSession(action: (Long) -> Unit) = synchronized(gate) { if (live) action(session) }

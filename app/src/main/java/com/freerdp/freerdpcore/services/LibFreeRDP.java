@@ -83,6 +83,11 @@ public final class LibFreeRDP {
         freerdp_update_graphics(session, to, x, y, width, height);
     }
 
+    /** Asks Windows for a desktop of another size. Returns false until the session is ready for that. */
+    public static boolean askForSize(long session, int width, int height) {
+        return freerdp_send_monitor_layout(session, width, height);
+    }
+
     public static void sendMouse(long session, int x, int y, int flags) {
         freerdp_send_cursor_event(session, x, y, flags);
     }
@@ -116,6 +121,8 @@ public final class LibFreeRDP {
     private static native boolean freerdp_send_key_event(long inst, int keycode, boolean down);
 
     private static native boolean freerdp_send_unicodekey_event(long inst, int keycode, boolean down);
+
+    private static native boolean freerdp_send_monitor_layout(long inst, int width, int height);
 
     private static native String freerdp_get_last_error_string(long inst);
 

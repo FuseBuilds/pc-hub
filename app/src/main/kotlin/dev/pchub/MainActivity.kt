@@ -33,9 +33,8 @@ import dev.pchub.ui.LinkQuestion
 import dev.pchub.ui.LockScreen
 import dev.pchub.ui.PcHubTheme
 import dev.pchub.ui.SignInQuestion
+import dev.pchub.ui.desktopSize
 import java.io.File
-import kotlin.math.max
-import kotlin.math.min
 
 class MainActivity : ComponentActivity() {
     private val model: HomeModel by viewModels()
@@ -222,12 +221,11 @@ class MainActivity : ComponentActivity() {
             signingIn = id to true
             return@withProof
         }
-        // The desktop is as large as the phone held sideways, without the strip beside the camera.
+        // The desktop is as large as the phone, without the strip beside the camera. Turning the phone reshapes it.
         val screen = windowManager.maximumWindowMetrics
         val hole = screen.windowInsets.getInsets(WindowInsets.Type.displayCutout())
-        val long = max(screen.bounds.width(), screen.bounds.height()) - maxOf(hole.left, hole.top, hole.right, hole.bottom)
-        val short = min(screen.bounds.width(), screen.bounds.height())
-        model.openDesktop(pc, signIn, long / 4 * 4, short / 4 * 4)
+        val (width, height) = desktopSize(screen.bounds.width() - hole.left - hole.right, screen.bounds.height() - hole.top - hole.bottom)
+        model.openDesktop(pc, signIn, width, height)
     }
 
     /** Runs something that needs a recent fingerprint, asking for one if the last was too long ago. */

@@ -36,6 +36,12 @@ class TrackpadTestActivity : ComponentActivity() {
         )
         override fun key(code: Int, down: Boolean) = note("key ${code.toString(16)} ${if (down) "down" else "up"}")
         override fun character(character: Char) = note("char $character")
+        override fun askForSize(width: Int, height: Int): Boolean {
+            Log.i("PcHubTest", "asked for ${width}x$height")
+            onResized(width, height)
+            fill(this)
+            return true
+        }
         private fun note(what: String) {
             // Only the last of a run of moves matters.
             if (what.startsWith("move") && sent.lastOrNull()?.startsWith("move") == true) sent.removeAt(sent.lastIndex)
@@ -49,12 +55,8 @@ class TrackpadTestActivity : ComponentActivity() {
         window.insetsController?.hide(android.view.WindowInsets.Type.systemBars())
         if (intent.getBooleanExtra("sideways", false)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         val desktop = Pretend()
-        desktop.onConnected(2700, 1280)
-        Canvas(desktop.picture!!).run {
-            drawColor(Color.rgb(0, 90, 140))
-            val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 44f }
-            for (x in 0..2600 step 300) for (y in 0..1200 step 200) drawText("$x,$y", x.toFloat(), y + 40f, pen)
-        }
+        desktop.onConnected(1280, 2672)
+        fill(desktop)
         setContent { PcHubTheme { DesktopScreen(desktop, { finish() }, {}, {}) } }
         lifecycleScope.launch {
             delay(1200)
@@ -74,7 +76,8 @@ class TrackpadTestActivity : ComponentActivity() {
             play(view, 60, listOf(x to y, x + 200 to y), listOf(x to y, x + 200 to y)); delay(300); check("two-finger tap")
             play(view, 250, listOf(x to y, x + 200 to y), listOf(x to y - 300, x + 200 to y - 300)); delay(300); check("two fingers up")
             play(view, 250, listOf(x to y, x + 200 to y), listOf(x to y + 300, x + 200 to y + 300)); delay(300); check("two fingers down")
-            play(view, 300, listOf(x to y, x + 100 to y), listOf(x - 100 to y, x + 200 to y)); delay(300); check("pinch out (nothing sent)")
+            play(view, 300, listOf(x to y, x + 100 to y), listOf(x - 100 to y, x + 200 to y)); delay(300); check("pinch out")
+            play(view, 300, listOf(x to y, x + 200 to y), listOf(x + 250 to y + 300, x + 450 to y + 300)); delay(300); check("two fingers when zoomed")
             play(view, 200, listOf(x to y), listOf(x - 200 to y)); check("drag when zoomed")
 
             val typing = view.onCreateInputConnection(EditorInfo())
@@ -86,6 +89,12 @@ class TrackpadTestActivity : ComponentActivity() {
             Log.i("PcHubTest", "done")
             view.showKeyboard()
         }
+    }
+
+    private fun fill(desktop: Desktop) = Canvas(desktop.picture!!).run {
+        drawColor(Color.rgb(0, 90, 140))
+        val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 44f }
+        for (x in 0..2700 step 300) for (y in 0..2700 step 200) drawText("$x,$y", x.toFloat(), y + 40f, pen)
     }
 
     private fun find(view: View): DesktopView? = view as? DesktopView ?: (view as? ViewGroup)?.let { group ->
