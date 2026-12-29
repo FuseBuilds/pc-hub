@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.pchub.PcView
 
-/** Opens when a PC's row is held. */
+/** Opens when a PC's row is held, or its name at the top is tapped. */
 @Composable
 fun EditPc(pc: PcView, onClose: () -> Unit, onRename: (String) -> Unit, onLink: () -> Unit, onRemove: () -> Unit) {
     var name by rememberSaveable(pc.id) { mutableStateOf(pc.name) }
@@ -25,7 +25,7 @@ fun EditPc(pc: PcView, onClose: () -> Unit, onRename: (String) -> Unit, onLink: 
         title = { Text("Change this PC") },
         text = {
             Column {
-                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") })
+                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }, supportingText = { Text("Computer name: ${pc.computer}") })
                 TextButton({ onClose(); onLink() }, Modifier.padding(top = 12.dp)) {
                     Text(if (pc.linked) "Link to Windows App again" else "Link to Windows App")
                 }

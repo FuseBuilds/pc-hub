@@ -76,7 +76,7 @@ fun HomeScreen(
     pcs: List<PcView>,
     selected: PcView?,
     onSelect: (String) -> Unit,
-    onConnect: () -> Unit,
+    onPress: () -> Unit,
     onShutDown: () -> Unit,
     onAdd: () -> Unit,
     onLink: (String) -> Unit,
@@ -93,9 +93,9 @@ fun HomeScreen(
                 Modifier.weight(1f).fillMaxWidth().statusBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Header(selected?.name ?: "PC Hub", selected?.status ?: "No PCs yet", onAdd)
+                Header(selected, onAdd, onEdit = { editing = selected?.id })
                 Spacer(Modifier.weight(1f))
-                BigButton(selected?.power, if (selected == null) onAdd else onConnect)
+                BigButton(selected?.power, if (selected == null) onAdd else onPress)
                 Spacer(Modifier.height(28.dp))
                 // Keeps its space when hidden, so the big button never moves.
                 Box(Modifier.height(56.dp)) {
@@ -118,15 +118,18 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Header(title: String, status: String, onAdd: () -> Unit) {
+private fun Header(pc: PcView?, onAdd: () -> Unit, onEdit: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 28.dp, end = 24.dp, top = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                title,
-                Modifier.semantics { heading() },
+                pc?.name ?: "PC Hub",
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = pc != null, onClickLabel = "Change this PC", onClick = onEdit)
+                    .semantics { heading() },
                 fontSize = 40.sp,
                 lineHeight = 44.sp,
                 fontWeight = FontWeight.Medium,
@@ -134,9 +137,10 @@ private fun Header(title: String, status: String, onAdd: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (pc != null) ComputerName(pc)
             Spacer(Modifier.height(6.dp))
             Text(
-                status,
+                pc?.status ?: "No PCs yet",
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = Palette.Soft,
                 fontSize = 18.sp,
@@ -156,6 +160,13 @@ private fun Header(title: String, status: String, onAdd: () -> Unit) {
             drawLine(Palette.Text, center - Offset(0f, arm), center + Offset(0f, arm), pen, StrokeCap.Round)
         }
     }
+}
+
+/** The PC's real name, in small text. Left out when you have not chosen another name, as it would only repeat it. */
+@Composable
+private fun ComputerName(pc: PcView) {
+    if (pc.computer == pc.name) return
+    Text(pc.computer, color = Palette.Faint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** [power] is null when there are no PCs yet. While a PC is busy this only shows progress and can't be pressed. */
@@ -350,14 +361,10 @@ private fun PcRow(pc: PcView, picked: Boolean, onClick: () -> Unit, onHold: () -
             drawLine(line, Offset(22 * u, 27 * u), Offset(22 * u, 34 * u), 3 * u)
             drawLine(line, Offset(14 * u, 34 * u), Offset(30 * u, 34 * u), 3 * u, StrokeCap.Round)
         }
-        Text(
-            pc.name,
-            Modifier.weight(1f),
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(pc.name, fontSize = 21.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ComputerName(pc)
+        }
         Text(
             when (pc.power) {
                 Power.Checking -> "Checking"

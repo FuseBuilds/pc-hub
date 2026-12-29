@@ -36,14 +36,14 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     val pcs: List<PcView>
         get() = saved.map { pc ->
             val now = live[pc.id] ?: Live()
-            PcView(pc.id, pc.name, now.power, now.note ?: describe(now.power), pc.shortcut != null)
+            PcView(pc.id, pc.name, pc.computer, now.power, now.note ?: describe(now.power), pc.shortcut != null)
         }
     val selected: PcView? get() = pcs.find { it.id == pickedId } ?: pcs.firstOrNull()
 
     private fun describe(power: Power) = when (power) {
         Power.Checking -> "Checking"
         Power.On -> "On and ready"
-        Power.Waking -> "Waking up, then connecting"
+        Power.Waking -> "Waking up"
         Power.Stopping -> "Shutting down"
         Power.Off -> "Switched off"
     }
@@ -61,7 +61,7 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
         pickedId = pc.id
     }
 
-    fun rename(id: String, name: String) = edit(id) { it.copy(name = name.trim().ifEmpty { it.name }) }
+    fun rename(id: String, name: String) = edit(id) { it.copy(name = name.trim().ifEmpty { it.computer }) }
 
     fun link(id: String, shortcut: String) = edit(id) { it.copy(shortcut = shortcut) }
 
@@ -98,7 +98,7 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
         misses[pc.id] = if (ready) 0 else (misses[pc.id] ?: 0) + 1
         when (now.power) {
             Power.Waking -> when {
-                ready -> open(pc)
+                ready -> set(pc, Power.On)
                 now.since.elapsedNow() > 4.minutes -> set(pc, Power.Off, "Didn't wake up. Try again.")
                 else -> Network.wake(pc.id)
             }
@@ -112,8 +112,8 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The big button. Opens the selected PC, waking it first if it is off. */
-    fun connect() {
+    /** The big button. Opens the selected PC if it is on, or wakes it if it is off. Waking never opens it. */
+    fun press() {
         val pc = selected?.let { find(it.id) } ?: return
         when (live[pc.id]?.power ?: Power.Checking) {
             Power.On -> open(pc)

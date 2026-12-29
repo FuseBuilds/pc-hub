@@ -8,7 +8,10 @@ enum class Power { Checking, On, Waking, Stopping, Off }
 /** A PC that you added. [id] is its network adapter's address, which never changes. */
 data class SavedPc(
     val id: String,
+    /** The name you chose. It starts as the computer name. */
     val name: String,
+    /** The PC's own name in Windows. */
+    val computer: String,
     val address: String,
     /** SHA-256 of the PC's SSH host key, so the app can tell it is talking to the right PC. */
     val hostKey: String,
@@ -16,12 +19,14 @@ data class SavedPc(
     val shortcut: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("name", name).put("address", address).put("hostKey", hostKey).putOpt("shortcut", shortcut)
+        .put("id", id).put("name", name).put("computer", computer).put("address", address).put("hostKey", hostKey).putOpt("shortcut", shortcut)
 
     companion object {
         fun fromJson(json: JSONObject) = SavedPc(
             json.getString("id"),
             json.getString("name"),
+            // PCs saved before 29 December 2026 have only one name, which was the computer name.
+            json.optString("computer").ifEmpty { json.getString("name") },
             json.getString("address"),
             json.getString("hostKey"),
             json.optString("shortcut").ifEmpty { null },
@@ -38,10 +43,10 @@ data class SavedPc(
             val (_, name, address, id, hostKey) = parts
             val numbers = ipv4.matchEntire(address)?.groupValues?.drop(1)?.map(String::toInt) ?: return null
             if (name.isBlank() || numbers.any { it > 255 } || !mac.matches(id) || !sha256.matches(hostKey)) return null
-            return SavedPc(id, name, address, hostKey)
+            return SavedPc(id, name, name, address, hostKey)
         }
     }
 }
 
 /** What the home screen shows for one PC. */
-data class PcView(val id: String, val name: String, val power: Power, val status: String, val linked: Boolean)
+data class PcView(val id: String, val name: String, val computer: String, val power: Power, val status: String, val linked: Boolean)

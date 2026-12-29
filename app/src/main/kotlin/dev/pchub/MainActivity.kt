@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
                     pcs = model.pcs,
                     selected = model.selected,
                     onSelect = model::select,
-                    onConnect = model::connect,
+                    onPress = model::press,
                     onShutDown = model::shutDown,
                     onAdd = ::scan,
                     onLink = ::link,
