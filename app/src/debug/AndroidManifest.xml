@@ -16,5 +16,11 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@style/Theme.PcHub" />
+        <activity
+            android:name=".PicturesActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.PcHub" />
     </application>
 </manifest>

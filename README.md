@@ -2,6 +2,14 @@
 
 An Android app for your home PCs. Wake one, open its desktop and shut it down, all from your phone.
 
+<p>
+  <img src="docs/ready.png" width="240" alt="A PC that is on, with a large Connect button and Shut down below it">
+  <img src="docs/off.png" width="240" alt="A PC that is off, with a large Wake button">
+  <img src="docs/desktop.png" width="240" alt="A PC's desktop on the phone, with a pointer and buttons for the keyboard and closing">
+</p>
+
+*Ready to connect, switched off, and on the desktop. The PCs and the desktop here are made up.*
+
 It replaces three separate things: a Wake-on-LAN app, a Remote Desktop app, and walking to the PC to turn it off. Nothing has to stay switched on at home, and there is no account or cloud service.
 
 This is a personal project, built for one person's phone and PCs. The code is here to read, not to use: see [Licence](#licence).
@@ -113,6 +121,7 @@ Kotlin and Jetpack Compose, with [FreeRDP](https://github.com/FreeRDP/FreeRDP) f
 | Folder | What's in it |
 | --- | --- |
 | `app` | The Android app |
+| `docs` | The pictures above |
 | `tools` | The PC setup, a wake test, and a viewer that shows the phone in a browser |
 | `licenses` | [Other people's work used here](licenses/README.md) |
 
