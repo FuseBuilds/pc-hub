@@ -17,6 +17,12 @@ android {
         versionCode = 1
         versionName = "0.1"
     }
+    buildTypes {
+        release {
+            // The same key as the builds from this PC, so either kind installs over the other and keeps the saved PCs and passwords.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     buildFeatures {
         compose = true
     }
@@ -28,6 +34,9 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     // Google's own QR scanner screen, so the app needs no camera permission.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    constraints {
+        implementation("androidx.fragment:fragment:1.8.9") { because("the scanner asks for an old version that breaks permission requests") }
+    }
     // SSH, for shutting down.
     implementation("com.github.mwiede:jsch:2.28.10")
 }
