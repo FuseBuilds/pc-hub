@@ -77,9 +77,14 @@ canvas.onkeydown = e => {
 };
 document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => key(+b.dataset.key));
 
+let reconnect = () => {};
 const asleep = document.getElementById('asleep');
 async function checkSleep() {
-  try { asleep.hidden = (await (await fetch('/state', { headers })).text()) !== 'asleep'; } catch { }
+  try {
+    const wasAsleep = !asleep.hidden;
+    asleep.hidden = (await (await fetch('/state', { headers })).text()) !== 'asleep';
+    if (wasAsleep && asleep.hidden) reconnect(); // the video can freeze when the phone sleeps
+  } catch { }
 }
 asleep.onclick = async () => {
   for (const action of [0, 1]) message(2, v => { v.setUint8(0, 4); v.setUint8(1, action); }); // turn the screen on
@@ -102,6 +107,7 @@ async function stream() {
     error(e) { failure = e; }
   });
   const reader = response.body.getReader();
+  reconnect = () => reader.cancel().catch(() => {});
   let data = new Uint8Array(0);
   try {
     while (true) {
