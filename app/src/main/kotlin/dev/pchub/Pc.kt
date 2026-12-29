@@ -17,9 +17,11 @@ data class SavedPc(
     val hostKey: String,
     /** The shortcut that Windows App gave us for this PC. Null until you link it. */
     val shortcut: String? = null,
+    /** The Remote Desktop certificate this PC showed last time. */
+    val certificate: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("name", name).put("computer", computer).put("address", address).put("hostKey", hostKey).putOpt("shortcut", shortcut)
+        .put("id", id).put("name", name).put("computer", computer).put("address", address).put("hostKey", hostKey).putOpt("shortcut", shortcut).putOpt("certificate", certificate)
 
     companion object {
         fun fromJson(json: JSONObject) = SavedPc(
@@ -30,6 +32,7 @@ data class SavedPc(
             json.getString("address"),
             json.getString("hostKey"),
             json.optString("shortcut").ifEmpty { null },
+            json.optString("certificate").ifEmpty { null },
         )
 
         private val mac = Regex("[0-9A-F]{12}")
@@ -49,4 +52,4 @@ data class SavedPc(
 }
 
 /** What the home screen shows for one PC. */
-data class PcView(val id: String, val name: String, val computer: String, val power: Power, val status: String, val linked: Boolean)
+data class PcView(val id: String, val name: String, val computer: String, val power: Power, val status: String, val linked: Boolean, val signedIn: Boolean)

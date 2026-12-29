@@ -39,12 +39,17 @@ class Lock(private val activity: Activity) {
         if (steppedOutAt == null) isOpen = false
     }
 
-    fun ask() {
+    fun ask() = prompt("Unlock PC Hub") { isOpen = true }
+
+    /** Asks for the fingerprint again, for a password that was saved or opened too long after the last one. */
+    fun confirm(then: () -> Unit) = prompt("Use the saved Windows password", then)
+
+    private fun prompt(title: String, then: () -> Unit) {
         if (asking != null) return
         val signal = CancellationSignal()
         asking = signal
         BiometricPrompt.Builder(activity)
-            .setTitle("Unlock PC Hub")
+            .setTitle(title)
             .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
             .build()
             .authenticate(
@@ -53,7 +58,7 @@ class Lock(private val activity: Activity) {
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         asking = null
-                        isOpen = true
+                        then()
                     }
 
                     override fun onAuthenticationError(code: Int, message: CharSequence) {

@@ -79,7 +79,9 @@ fun HomeScreen(
     onPress: () -> Unit,
     onShutDown: () -> Unit,
     onAdd: () -> Unit,
+    onSignIn: (String) -> Unit,
     onLink: (String) -> Unit,
+    onWindowsApp: (String) -> Unit,
     onRename: (String, String) -> Unit,
     onRemove: (String) -> Unit,
 ) {
@@ -110,7 +112,9 @@ fun HomeScreen(
                 pc,
                 onClose = { editing = null },
                 onRename = { onRename(pc.id, it) },
+                onSignIn = { onSignIn(pc.id) },
                 onLink = { onLink(pc.id) },
+                onWindowsApp = { onWindowsApp(pc.id) },
                 onRemove = { onRemove(pc.id) },
             )
         }

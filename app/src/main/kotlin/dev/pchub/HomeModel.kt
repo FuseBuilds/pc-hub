@@ -17,7 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** What the home screen shows and does. */
+/** What the home screen shows and does, and the open desktop. */
 class HomeModel(app: Application) : AndroidViewModel(app) {
     private class Live(val power: Power = Power.Checking, val note: String? = null, val since: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow())
 
@@ -27,16 +27,23 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     private val misses = mutableMapOf<String, Int>()
     private var watching: Job? = null
 
+    private val signIns = SignIns(app)
+    private var signedIn by mutableStateOf(saved.map(SavedPc::id).filter(signIns::has).toSet())
     private var pickedId by mutableStateOf<String?>(null)
 
-    /** Set when a PC is ready to open. The activity opens Windows App, then calls [opened]. */
+    /** The Remote Desktop session on screen, if any. It outlives a change of app, so you can come back to it. */
+    var desktop by mutableStateOf<Desktop?>(null)
+        private set
+    private var leaving: Job? = null
+
+    /** Set when Connect is tapped. The activity opens the PC, then calls [opened]. */
     var toOpen by mutableStateOf<SavedPc?>(null)
         private set
 
     val pcs: List<PcView>
         get() = saved.map { pc ->
             val now = live[pc.id] ?: Live()
-            PcView(pc.id, pc.name, pc.computer, now.power, now.note ?: describe(now.power), pc.shortcut != null)
+            PcView(pc.id, pc.name, pc.computer, now.power, now.note ?: describe(now.power), pc.shortcut != null, pc.id in signedIn)
         }
     val selected: PcView? get() = pcs.find { it.id == pickedId } ?: pcs.firstOrNull()
 
@@ -57,7 +64,7 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     /** Adds a PC, or refreshes its details if it was added before. */
     fun add(pc: SavedPc) {
         val before = find(pc.id)
-        change(if (before == null) saved + pc else saved.map { if (it.id == pc.id) pc.copy(name = it.name, shortcut = it.shortcut) else it })
+        change(if (before == null) saved + pc else saved.map { if (it.id == pc.id) pc.copy(name = it.name, shortcut = it.shortcut, certificate = it.certificate) else it })
         pickedId = pc.id
     }
 
@@ -68,7 +75,29 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     fun remove(id: String) {
         change(saved.filter { it.id != id })
         live.remove(id)
+        signIns.forget(id)
+        signedIn = signedIn - id
     }
+
+    /** Needs a recent fingerprint, like [signInFor]. */
+    fun saveSignIn(id: String, signIn: SignIn) {
+        signIns.save(id, signIn)
+        signedIn = signedIn + id
+    }
+
+    fun signInFor(id: String): SignIn? = signIns.load(id).also { if (it == null) signedIn = signedIn - id }
+
+    fun openDesktop(pc: SavedPc, signIn: SignIn, width: Int, height: Int) {
+        closeDesktop()
+        desktop = Desktop(getApplication(), pc, signIn, width, height) { certificate -> edit(pc.id) { it.copy(certificate = certificate) } }.also(Desktop::start)
+    }
+
+    fun closeDesktop() {
+        desktop?.close()
+        desktop = null
+    }
+
+    override fun onCleared() = closeDesktop()
 
     private fun edit(id: String, how: (SavedPc) -> SavedPc) = change(saved.map { if (it.id == id) how(it) else it })
 
@@ -79,6 +108,8 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
 
     /** Checks every PC again and again while the app is on screen. */
     fun startWatching() {
+        leaving?.cancel()
+        desktop?.setForeground(true)
         if (watching?.isActive == true) return
         watching = viewModelScope.launch {
             while (true) {
@@ -90,6 +121,12 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
 
     fun stopWatching() {
         watching?.cancel()
+        desktop?.setForeground(false)
+        // The PC keeps everything open, so there is no need to hold an unused connection.
+        leaving = viewModelScope.launch {
+            delay(10.minutes)
+            closeDesktop()
+        }
     }
 
     private suspend fun check(pc: SavedPc) {
@@ -116,7 +153,7 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     fun press() {
         val pc = selected?.let { find(it.id) } ?: return
         when (live[pc.id]?.power ?: Power.Checking) {
-            Power.On -> open(pc)
+            Power.On -> toOpen = pc
             Power.Off -> {
                 set(pc, Power.Waking)
                 viewModelScope.launch { Network.wake(pc.id) }
@@ -125,15 +162,8 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun open(pc: SavedPc) {
-        set(pc, Power.On, if (pc.shortcut == null) "On, but not linked to Windows App" else "Opening Remote Desktop")
-        toOpen = pc
-    }
-
-    fun opened(problem: String? = null) {
-        val pc = toOpen ?: return
+    fun opened() {
         toOpen = null
-        if (problem != null) set(pc, Power.On, problem)
     }
 
     fun clearNotes() {

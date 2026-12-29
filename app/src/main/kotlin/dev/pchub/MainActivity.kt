@@ -3,10 +3,14 @@ package dev.pchub
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.Log
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -15,6 +19,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,11 +27,15 @@ import androidx.compose.runtime.setValue
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import dev.pchub.ui.DesktopScreen
 import dev.pchub.ui.HomeScreen
 import dev.pchub.ui.LinkQuestion
 import dev.pchub.ui.LockScreen
 import dev.pchub.ui.PcHubTheme
+import dev.pchub.ui.SignInQuestion
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
 
 class MainActivity : ComponentActivity() {
     private val model: HomeModel by viewModels()
@@ -36,6 +45,9 @@ class MainActivity : ComponentActivity() {
 
     /** The PC whose shortcut is being picked in Windows App. */
     private var linking: String? = null
+
+    /** The PC whose Windows sign-in is being typed, and whether to open it afterwards. */
+    private var signingIn by mutableStateOf<Pair<String, Boolean>?>(null)
 
     /** What Windows App returned, waiting for you to confirm it is the right PC. */
     private var picked by mutableStateOf<Picked?>(null)
@@ -70,7 +82,29 @@ class MainActivity : ComponentActivity() {
                 }
                 LaunchedEffect(Unit) { askForNetworkOnce() }
                 val toOpen = model.toOpen
-                LaunchedEffect(toOpen) { if (toOpen != null) open(toOpen) }
+                LaunchedEffect(toOpen) {
+                    if (toOpen != null) {
+                        model.opened()
+                        open(toOpen.id)
+                    }
+                }
+                val desktop = model.desktop
+                DisposableEffect(desktop) {
+                    fillScreen(desktop != null)
+                    onDispose { fillScreen(false) }
+                }
+                if (desktop != null) {
+                    DesktopScreen(
+                        desktop,
+                        onClose = model::closeDesktop,
+                        onTryAgain = { open(desktop.pc.id) },
+                        onChangeSignIn = {
+                            model.closeDesktop()
+                            signingIn = desktop.pc.id to true
+                        },
+                    )
+                    return@PcHubTheme
+                }
                 HomeScreen(
                     pcs = model.pcs,
                     selected = model.selected,
@@ -78,10 +112,30 @@ class MainActivity : ComponentActivity() {
                     onPress = model::press,
                     onShutDown = model::shutDown,
                     onAdd = ::scan,
+                    onSignIn = { signingIn = it to false },
                     onLink = ::link,
+                    onWindowsApp = ::openWindowsApp,
                     onRename = model::rename,
                     onRemove = model::remove,
                 )
+                signingIn?.let { (id, thenOpen) ->
+                    val pc = model.pcs.find { it.id == id } ?: return@let
+                    SignInQuestion(
+                        pc,
+                        onClose = { signingIn = null },
+                        onSave = { signIn ->
+                            signingIn = null
+                            withProof {
+                                model.saveSignIn(id, signIn)
+                                if (thenOpen) open(id)
+                            }
+                        },
+                        onWindowsApp = {
+                            signingIn = null
+                            openWindowsApp(id)
+                        },
+                    )
+                }
                 picked?.let { answer ->
                     LinkQuestion(
                         pcName = model.find(answer.id)?.name.orEmpty(),
@@ -139,7 +193,6 @@ class MainActivity : ComponentActivity() {
                     say("That isn't a PC Hub code")
                 } else {
                     model.add(pc)
-                    if (model.find(pc.id)?.shortcut == null) link(pc.id)
                 }
             }
             .addOnFailureListener { e ->
@@ -161,19 +214,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun open(pc: SavedPc) {
-        val shortcut = pc.shortcut
+    /** Opens the PC's desktop here, asking for the Windows sign-in the first time. */
+    private fun open(id: String) = withProof {
+        val pc = model.find(id) ?: return@withProof
+        val signIn = model.signInFor(id)
+        if (signIn == null) {
+            signingIn = id to true
+            return@withProof
+        }
+        // The desktop is as large as the phone held sideways, without the strip beside the camera.
+        val screen = windowManager.maximumWindowMetrics
+        val hole = screen.windowInsets.getInsets(WindowInsets.Type.displayCutout())
+        val long = max(screen.bounds.width(), screen.bounds.height()) - maxOf(hole.left, hole.top, hole.right, hole.bottom)
+        val short = min(screen.bounds.width(), screen.bounds.height())
+        model.openDesktop(pc, signIn, long / 4 * 4, short / 4 * 4)
+    }
+
+    /** Runs something that needs a recent fingerprint, asking for one if the last was too long ago. */
+    private fun withProof(action: () -> Unit) {
+        try {
+            action()
+        } catch (_: UserNotAuthenticatedException) {
+            lock.confirm(action)
+        }
+    }
+
+    /** Gives the desktop the whole screen and lets it turn sideways. The rest of the app stays upright. */
+    private fun fillScreen(fill: Boolean) {
+        requestedOrientation = if (fill) ActivityInfo.SCREEN_ORIENTATION_SENSOR else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        window.insetsController?.run {
+            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (fill) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars())
+        }
+    }
+
+    private fun openWindowsApp(id: String) {
+        val shortcut = model.find(id)?.shortcut
         if (shortcut == null) {
-            model.opened()
-            link(pc.id)
+            link(id)
             return
         }
         try {
             startActivity(Intent.parseUri(shortcut, 0).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            model.opened()
         } catch (e: ActivityNotFoundException) {
             Log.w("PcHub", "Shortcut failed", e)
-            model.opened("Windows App didn't open. Hold the PC's name to link it again.")
+            say("Windows App didn't open. Hold the PC's name to link it again.")
         }
     }
 
