@@ -1,4 +1,4 @@
-# Packs the PC setup into one file, local\PC Hub setup.cmd, which can be copied to a PC and double-clicked.
+# Packs the PC setup into one file, setup\PC Hub setup.cmd, which can be copied to a PC and double-clicked.
 # It includes the phone's public key, so build it again if PC Hub is ever reinstalled on the phone.
 $ErrorActionPreference = 'Stop'
 $local = Join-Path $PSScriptRoot '..\local'
@@ -32,6 +32,9 @@ exit /b
 '@.Replace("`r`n", "`n")
 $whole = "$start`n" + $script.Replace($place, $packed)
 if ($whole -match '[^\x00-\x7F]') { throw 'Only plain characters can be packed.' }
-$out = "$local\PC Hub setup.cmd"
+# Kept in a folder of its own, so there is only one thing to click.
+$folder = "$PSScriptRoot\..\setup"
+New-Item -ItemType Directory -Force $folder | Out-Null
+$out = "$folder\PC Hub setup.cmd"
 [IO.File]::WriteAllText($out, $whole.Replace("`n", "`r`n"), [Text.Encoding]::ASCII)
 "Built $([IO.Path]::GetFullPath($out))"

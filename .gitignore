@@ -20,3 +20,5 @@ captures/
 .idea/
 *.iml
 
+# The built PC setup file
+setup/
